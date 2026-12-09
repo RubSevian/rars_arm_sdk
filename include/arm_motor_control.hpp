@@ -30,6 +30,7 @@ public:
     bool write(ArmSerialPort& serial, const ArmLowCmd& command);
 
     bool read(ArmSerialPort& serial, ArmLowState& state);
+    bool readFeedback(ArmSerialPort& serial, ArmLowState& state, FeedbackFrame& frame);
 
     [[nodiscard]] bool protocolV2Detected() const noexcept;
     [[nodiscard]] bool stm32WatchdogTripped() const noexcept;

@@ -81,6 +81,12 @@ struct JointState
     std::array<bool, kArmMotorCount> valid{};
 };
 
+struct JointFeedback
+{
+    JointState joints;
+    FeedbackFrame frame;
+};
+
 struct CommunicationStatus
 {
     bool connected = false;
@@ -150,6 +156,8 @@ public:
 
     // Feedback transformed to joint coordinates. Index 6 is the gripper.
     bool tryReadJointState(JointState& state);
+    // Decoded joint state and metadata from one received packet.
+    bool tryReadJointFeedback(JointFeedback& feedback);
 
     [[nodiscard]] CommunicationStatus communicationStatus() const;
 
@@ -157,6 +165,7 @@ public:
     [[nodiscard]] std::string lastError() const;
 
 private:
+    bool readState(ArmLowState& state, FeedbackFrame& frame);
     static void validateConfiguration(const ArmConfiguration& configuration);
     [[nodiscard]] static std::array<ArmMotorType, kArmMotorCount> motorTypes(
       const ArmConfiguration& configuration) noexcept;

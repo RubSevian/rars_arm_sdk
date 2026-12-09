@@ -84,6 +84,11 @@ endif()
 if(RARS_ARM_BUILD_TESTING)
     include(CTest)
     enable_testing()
+    add_executable(feedback_snapshot_test tests/feedback_snapshot_test.cpp)
+    target_link_libraries(feedback_snapshot_test PRIVATE rars_arm::sdk util)
+    target_compile_options(feedback_snapshot_test PRIVATE -UNDEBUG)
+    add_test(NAME feedback_snapshot_test COMMAND feedback_snapshot_test)
+    set_tests_properties(feedback_snapshot_test PROPERTIES TIMEOUT 15)
 endif()
 
 install(

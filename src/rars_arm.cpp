@@ -343,6 +343,12 @@ ArmMotorControl::ControlModes RarsArm::controlModes() const
 
 bool RarsArm::tryReadState(ArmLowState& state)
 {
+    FeedbackFrame frame;
+    return readState(state, frame);
+}
+
+bool RarsArm::readState(ArmLowState& state, FeedbackFrame& frame)
+{
     std::lock_guard<std::mutex> lock(operation_mutex_);
 
     if (!serial_.isOpen() || !serial_.isReceiving())
@@ -351,15 +357,25 @@ bool RarsArm::tryReadState(ArmLowState& state)
         return false;
     }
 
-    return motor_control_.read(serial_, state);
+    return motor_control_.readFeedback(serial_, state, frame);
 }
 
 bool RarsArm::tryReadJointState(JointState& state)
 {
+    JointFeedback feedback;
+    if (!tryReadJointFeedback(feedback))
+        return false;
+    state = feedback.joints;
+    return true;
+}
+
+bool RarsArm::tryReadJointFeedback(JointFeedback& feedback)
+{
     ArmLowState raw_state;
-    if (!tryReadState(raw_state))
+    if (!readState(raw_state, feedback.frame))
         return false;
 
+    auto& state = feedback.joints;
     for (std::size_t i = 0; i < kArmMotorCount; ++i)
     {
         const auto& raw_motor = raw_state.motor_state()[i];

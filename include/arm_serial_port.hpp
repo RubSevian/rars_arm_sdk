@@ -24,6 +24,12 @@ struct SerialStatistics
     std::chrono::steady_clock::time_point last_valid_frame{};
 };
 
+struct FeedbackFrame
+{
+    std::uint64_t sequence = 0;
+    std::chrono::steady_clock::time_point received_at{};
+};
+
 class ArmSerialPort
 {
 public:
@@ -138,6 +144,8 @@ public:
      * был получен новый пакет.
      */
     bool getReceivedPayload(Payload& payload);
+    // Copies the metadata of the same payload under the receive lock.
+    bool getReceivedFrame(Payload& payload, FeedbackFrame& frame);
 
     /**
      * Возвращает последний корректный payload,

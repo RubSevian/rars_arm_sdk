@@ -346,12 +346,19 @@ bool ArmSerialPort::readFrame(Frame& frame)
 
 bool ArmSerialPort::getReceivedPayload(Payload& payload)
 {
+    FeedbackFrame frame;
+    return getReceivedFrame(payload, frame);
+}
+
+bool ArmSerialPort::getReceivedFrame(Payload& payload, FeedbackFrame& frame)
+{
     std::lock_guard<std::mutex> lock(received_mutex_);
 
     if (!new_payload_available_)
         return false;
 
-    payload				   = last_payload_;
+    payload = last_payload_;
+    frame = {statistics_.valid_frames, statistics_.last_valid_frame};
     new_payload_available_ = false;
 
     return true;

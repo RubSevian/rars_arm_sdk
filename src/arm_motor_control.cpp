@@ -125,9 +125,15 @@ bool ArmMotorControl::write(ArmSerialPort& serial, const ArmLowCmd& low_cmd)
 
 bool ArmMotorControl::read(ArmSerialPort& serial, ArmLowState& low_state)
 {
+    FeedbackFrame frame;
+    return readFeedback(serial, low_state, frame);
+}
+
+bool ArmMotorControl::readFeedback(ArmSerialPort& serial, ArmLowState& low_state, FeedbackFrame& frame)
+{
     ArmSerialPort::Payload payload{};
 
-    if (!serial.getReceivedPayload(payload))
+    if (!serial.getReceivedFrame(payload, frame))
         return false;
 
     protocol_v2_detected_ = payload[ProtocolMarkerIndex] == ProtocolMarker;
