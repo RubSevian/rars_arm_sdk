@@ -1,3 +1,7 @@
+/**
+ * @file arm_motor_control.cpp
+ * @brief Native motor command codecs and seven-slot feedback decoding.
+ */
 #include "arm_motor_control.hpp"
 
 #include <algorithm>
@@ -9,6 +13,9 @@
 namespace rars_arm
 {
 
+/**
+ * @brief Create protocol codecs for the standard three DM4340 and four DM4310 slots.
+ */
 ArmMotorControl::ArmMotorControl()
     : ArmMotorControl({ArmMotorType::DM4340,
                        ArmMotorType::DM4340,
@@ -18,7 +25,10 @@ ArmMotorControl::ArmMotorControl()
                        ArmMotorType::DM4310,
                        ArmMotorType::DM4310})
 {}
-
+/**
+ * @brief Create protocol codecs for the configured seven motor slots.
+ * @param[in] motor_types Motor models in wire order: six arm joints followed by the gripper.
+ */
 ArmMotorControl::ArmMotorControl(std::array<ArmMotorType, kArmMotorCount> motor_types)
     : dm4310_protocol_{
           -12.5F,
@@ -46,21 +56,48 @@ ArmMotorControl::ArmMotorControl(std::array<ArmMotorType, kArmMotorCount> motor_
       last_command_motor_types_(configured_motor_types_)
 {}
 
+/**
+ * @brief Transmit the enable action for all seven configured modes.
+ * @param[in,out] serial Open transport used for the outgoing payload.
+ * @param[in] modes Control mode selected for each motor slot.
+ * @return True if the action payload was transmitted; no physical enable acknowledgment is implied.
+ */
 bool ArmMotorControl::enable(ArmSerialPort& serial, const ControlModes& modes)
 {
     return sendAction(serial, modes, ActionEnable);
 }
 
+/**
+ * @brief Transmit the disable action for all seven configured modes.
+ * @param[in,out] serial Open transport used for the outgoing payload.
+ * @param[in] modes Control mode selected for each motor slot.
+ * @return True if the payload was transmitted; confirm disabled motor state from feedback.
+ */
 bool ArmMotorControl::disable(ArmSerialPort& serial, const ControlModes& modes)
 {
     return sendAction(serial, modes, ActionDisable);
 }
 
+/**
+ * @brief Transmit the board action that resets motor zero positions.
+ *
+ * @details The caller must enforce the disabled-motor precondition.
+ * @param[in,out] serial Open transport used for the outgoing payload.
+ * @param[in] modes Control mode selected for each motor slot.
+ * @return True if the action payload was transmitted.
+ */
 bool ArmMotorControl::setZero(ArmSerialPort& serial, const ControlModes& modes)
 {
     return sendAction(serial, modes, ActionSetZero);
 }
 
+/**
+ * @brief Repeat a special motor action across all slots and append board metadata.
+ * @param[in,out] serial Open outgoing transport.
+ * @param[in] modes Control modes encoded in the board mode mask.
+ * @param[in] action Board control action code.
+ * @return True if the complete payload was transmitted.
+ */
 bool ArmMotorControl::sendAction(ArmSerialPort& serial,
                                  const ControlModes& modes,
                                  std::uint8_t action)
@@ -86,6 +123,15 @@ bool ArmMotorControl::sendAction(ArmSerialPort& serial,
     return serial.sendPayload(payload);
 }
 
+/**
+ * @brief Validate and encode seven commands into one board payload.
+ *
+ * @details MIT uses q, dq, kp, kd and feed-forward torque; POS_VEL uses q and a positive speed
+ *   limit.
+ * @param[in,out] serial Open serial transport.
+ * @param[in] low_cmd Motor-coordinate commands in configured slot order.
+ * @return True if validation and transmission succeeded; false otherwise.
+ */
 bool ArmMotorControl::write(ArmSerialPort& serial, const ArmLowCmd& low_cmd)
 {
     ArmSerialPort::Payload payload{};
@@ -123,12 +169,28 @@ bool ArmMotorControl::write(ArmSerialPort& serial, const ArmLowCmd& low_cmd)
     return serial.sendPayload(payload);
 }
 
+/**
+ * @brief Consume and decode the newest payload without exposing its metadata.
+ * @param[in,out] serial Serial transport containing the latest unread payload.
+ * @param[out] low_state Output motor states; unchanged when no new payload exists.
+ * @return True when a new payload was decoded; individual slots can still be invalid.
+ */
 bool ArmMotorControl::read(ArmSerialPort& serial, ArmLowState& low_state)
 {
     FeedbackFrame frame;
     return readFeedback(serial, low_state, frame);
 }
 
+/**
+ * @brief Decode a payload while preserving the metadata of that exact received frame.
+ *
+ * @details Also updates cached protocol-v2, watchdog and action-acknowledgment fields.
+ * @param[in,out] serial Serial transport containing the latest unread payload.
+ * @param[out] low_state Output states in raw motor coordinates; check each slot valid flag.
+ * @param[out] frame Output sequence and steady-clock receipt time copied with the payload.
+ * @return True when a new transport payload was consumed, including frames with invalid motor
+ *   slots.
+ */
 bool ArmMotorControl::readFeedback(ArmSerialPort& serial, ArmLowState& low_state, FeedbackFrame& frame)
 {
     ArmSerialPort::Payload payload{};
@@ -153,21 +215,38 @@ bool ArmMotorControl::readFeedback(ArmSerialPort& serial, ArmLowState& low_state
     return true;
 }
 
+/**
+ * @brief Read whether the most recently decoded payload carries the v2 marker.
+ * @return Cached protocol-detection result; not a new serial read.
+ */
 bool ArmMotorControl::protocolV2Detected() const noexcept
 {
     return protocol_v2_detected_;
 }
 
+/**
+ * @brief Read the board watchdog flag from the last decoded v2 payload.
+ * @return Cached board flag; interpret together with protocol detection and feedback age.
+ */
 bool ArmMotorControl::stm32WatchdogTripped() const noexcept
 {
     return stm32_watchdog_tripped_;
 }
 
+/**
+ * @brief Read the two-bit control action acknowledged by the last v2 payload.
+ * @return Cached board action code; not a live motor-state confirmation.
+ */
 std::uint8_t ArmMotorControl::lastAcknowledgedControl() const noexcept
 {
     return last_acknowledged_control_;
 }
 
+/**
+ * @brief Quantize one MIT command into the native eight-byte motor format.
+ * @param[in] command Validated command in motor coordinates: rad, rad/s and N m.
+ * @return The eight command bytes using the selected motor model limits.
+ */
 std::array<std::uint8_t, 8> ArmMotorControl::packMitCommand(const ArmMotorCmd& command)
 {
     const auto& protocol = protocolLimits(command.motor_type());
@@ -209,6 +288,11 @@ std::array<std::uint8_t, 8> ArmMotorControl::packMitCommand(const ArmMotorCmd& c
     return frame;
 }
 
+/**
+ * @brief Encode a native position/speed-limit command.
+ * @param[in] command Validated motor position in rad and positive speed limit in rad/s.
+ * @return Two IEEE float values packed into eight bytes.
+ */
 std::array<std::uint8_t, 8> ArmMotorControl::packPositionVelocityCommand(
   const ArmMotorCmd& command) const
 {
@@ -221,6 +305,12 @@ std::array<std::uint8_t, 8> ArmMotorControl::packPositionVelocityCommand(
     return frame;
 }
 
+/**
+ * @brief Append the protocol marker, mode mask and rolling control sequence.
+ * @param[in,out] payload Payload whose three metadata bytes are updated in place.
+ * @param[in] modes Control modes to encode in the mask.
+ * @param[in] action Two-bit board action code.
+ */
 void ArmMotorControl::addProtocolMetadata(ArmSerialPort::Payload& payload,
                                           const ControlModes& modes,
                                           std::uint8_t action)
@@ -231,6 +321,11 @@ void ArmMotorControl::addProtocolMetadata(ArmSerialPort::Payload& payload,
       ((sequence_++ & 0x3FU) << 2U) | (action & 0x03U));
 }
 
+/**
+ * @brief Encode POS_VEL selections into one seven-bit mask.
+ * @param[in] modes Control mode for each motor slot.
+ * @return Bit i is set when slot i uses position/velocity control.
+ */
 std::uint8_t ArmMotorControl::modeMask(const ControlModes& modes)
 {
     std::uint8_t mask = 0;
@@ -240,11 +335,27 @@ std::uint8_t ArmMotorControl::modeMask(const ControlModes& modes)
     return mask;
 }
 
+/**
+ * @brief Build the native eight-byte special-action command.
+ * @param[in] special_byte Enable, disable or set-zero command byte.
+ * @return Seven 0xFF bytes followed by the selected action byte.
+ */
 std::array<std::uint8_t, 8> ArmMotorControl::makeSpecialCommand(std::uint8_t special_byte) const
 {
     return {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, special_byte};
 }
 
+/**
+ * @brief Decode one native feedback slot using the selected motor model limits.
+ *
+ * @details The high status nibble is a separate motor status code; ID validity alone does not mean
+ *   the motor is enabled or fault-free.
+ * @param[in] payload Complete board feedback payload.
+ * @param[in] motor_index Zero-based slot index, in the range [0, 7).
+ * @param[in] motor_type Motor model used to decode quantized physical values.
+ * @param[out] state Output motor state; inspect valid() before using it.
+ * @return True when the returned motor ID matches this slot; false for an invalid index/model/ID.
+ */
 bool ArmMotorControl::decodeMotorFeedback(const ArmSerialPort::Payload& payload,
                                           std::size_t					motor_index,
                                           ArmMotorType					motor_type,
@@ -300,6 +411,12 @@ bool ArmMotorControl::decodeMotorFeedback(const ArmSerialPort::Payload& payload,
     return state.valid_;
 }
 
+/**
+ * @brief Select the physical encoding ranges for a supported motor model.
+ * @param[in] motor_type Motor model whose wire ranges are required.
+ * @return Reference to this codec instance model limits.
+ * @throws std::invalid_argument for an unknown or unsupported motor model.
+ */
 const ArmMotorControl::MotorProtocolLimits& ArmMotorControl::protocolLimits(
   ArmMotorType motor_type) const
 {
@@ -318,6 +435,12 @@ const ArmMotorControl::MotorProtocolLimits& ArmMotorControl::protocolLimits(
     throw std::invalid_argument("Неизвестный тип двигателя.");
 }
 
+/**
+ * @brief Check a command motor model against the configured slot.
+ * @param[in] motor_index Zero-based motor slot.
+ * @param[in] motor_type Model supplied by the caller.
+ * @return True only for a configured matching model; false with a stored diagnostic otherwise.
+ */
 bool ArmMotorControl::validateMotorType(std::size_t motor_index, ArmMotorType motor_type)
 {
     if (motor_index >= kArmMotorCount)
@@ -341,6 +464,14 @@ bool ArmMotorControl::validateMotorType(std::size_t motor_index, ArmMotorType mo
     return true;
 }
 
+/**
+ * @brief Check finite command values against model-specific wire ranges.
+ *
+ * @details Checks protocol encoding limits; joint-coordinate mechanical limits belong to RarsArm.
+ * @param[in] command Motor-coordinate command to validate.
+ * @param[in] motor_index Zero-based slot index used in diagnostics.
+ * @return True when all mode-relevant command fields are representable.
+ */
 bool ArmMotorControl::validateProtocolLimits(const ArmMotorCmd& command,
                                              std::size_t motor_index)
 {
@@ -394,6 +525,14 @@ bool ArmMotorControl::validateProtocolLimits(const ArmMotorCmd& command,
     return true;
 }
 
+/**
+ * @brief Clamp and linearly quantize a physical value to an unsigned field.
+ * @param[in] value Physical value to encode.
+ * @param[in] value_min Lower physical endpoint.
+ * @param[in] value_max Upper physical endpoint.
+ * @param[in] bits Field width in bits, valid for the configured wire format.
+ * @return Integer code in [0, 2^bits - 1].
+ */
 std::uint32_t ArmMotorControl::floatToUint(float		value,
                                            float		value_min,
                                            float		value_max,
@@ -410,6 +549,14 @@ std::uint32_t ArmMotorControl::floatToUint(float		value,
     return static_cast<std::uint32_t>(normalized * static_cast<float>(maximum_integer));
 }
 
+/**
+ * @brief Linearly decode an unsigned protocol field to physical units.
+ * @param[in] value Unsigned field value.
+ * @param[in] value_min Lower physical endpoint.
+ * @param[in] value_max Upper physical endpoint.
+ * @param[in] bits Field width in bits.
+ * @return Decoded physical value using the specified endpoint range.
+ */
 float ArmMotorControl::uintToFloat(std::uint32_t value,
                                    float		 value_min,
                                    float		 value_max,
@@ -422,11 +569,19 @@ float ArmMotorControl::uintToFloat(std::uint32_t value,
     return static_cast<float>(value) * span / static_cast<float>(maximum_integer) + value_min;
 }
 
+/**
+ * @brief Replace the codec diagnostic.
+ * @param[in] message Diagnostic text, or an empty string to clear it.
+ */
 void ArmMotorControl::setLastError(const std::string& message)
 {
     last_error_ = message;
 }
 
+/**
+ * @brief Copy the most recent codec diagnostic.
+ * @return Diagnostic text; callers serialize access to this codec.
+ */
 std::string ArmMotorControl::lastError() const
 {
     return last_error_;

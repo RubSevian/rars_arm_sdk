@@ -1,3 +1,7 @@
+/**
+ * @file rars_arm.cpp
+ * @brief Guarded arm SDK lifecycle, joint-coordinate commands and feedback snapshots.
+ */
 #include "rars_arm.hpp"
 
 #include <algorithm>
@@ -10,6 +14,11 @@
 namespace rars_arm
 {
 
+/**
+ * @brief Validate configuration and construct a disconnected SDK instance.
+ * @param[in] configuration Port, motor transforms, control modes, gains and watchdog settings.
+ * @throws std::invalid_argument if configuration values violate the supported ranges.
+ */
 RarsArm::RarsArm(ArmConfiguration configuration)
     : configuration_(std::move(configuration)),
       serial_(configuration_.port_name, configuration_.baud_rate),
@@ -18,11 +27,20 @@ RarsArm::RarsArm(ArmConfiguration configuration)
     validateConfiguration(configuration_);
 }
 
+/**
+ * @brief Perform best-effort motor disable and release the owned serial transport.
+ */
 RarsArm::~RarsArm()
 {
     disconnect();
 }
 
+/**
+ * @brief Open the configured serial device and start feedback reception.
+ *
+ * @details Does not enable motors. Resets local enable/watchdog state on a new connection.
+ * @return True if already connected or both startup steps succeeded; false otherwise.
+ */
 bool RarsArm::connect()
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -52,6 +70,11 @@ bool RarsArm::connect()
     return true;
 }
 
+/**
+ * @brief Best-effort disable locally enabled motors, then close the transport.
+ *
+ * @details Does not throw on the shutdown path; sending disable is not proof of physical power-off.
+ */
 void RarsArm::disconnect() noexcept
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -68,18 +91,33 @@ void RarsArm::disconnect() noexcept
     serial_.close();
 }
 
+/**
+ * @brief Read whether the port is open and reception is requested.
+ * @return Local connection state; use communicationStatus() to inspect feedback freshness.
+ */
 bool RarsArm::isConnected() const noexcept
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
     return serial_.isOpen() && serial_.isReceiving();
 }
 
+/**
+ * @brief Read the local SDK enable flag.
+ * @return True after successful enable transmission; this is not independent motor feedback.
+ */
 bool RarsArm::isEnabled() const noexcept
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
     return enabled_;
 }
 
+/**
+ * @brief Transmit the proven two-frame enable sequence with a 200 ms separation.
+ *
+ * @details Requires a connected receiver, clears pre-enable feedback and leaves the feedback
+ *   watchdog unarmed until the first cyclic command.
+ * @return True when both enable transmissions succeed; false otherwise.
+ */
 bool RarsArm::enable()
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -119,6 +157,12 @@ bool RarsArm::enable()
     return true;
 }
 
+/**
+ * @brief Transmit disable and clear the local enable/watchdog flags on success.
+ *
+ * @details Physical disable must be confirmed from fresh feedback by the caller.
+ * @return True when the disable payload was sent; false if disconnected or transmission fails.
+ */
 bool RarsArm::disable()
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -142,6 +186,12 @@ bool RarsArm::disable()
     return true;
 }
 
+/**
+ * @brief Transmit set-zero only when connected and locally disabled.
+ *
+ * @details This changes hardware zero references; normal mission control must not invoke it.
+ * @return True when the action was sent; false if enabled, disconnected or transmission fails.
+ */
 bool RarsArm::setZero()
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -168,6 +218,17 @@ bool RarsArm::setZero()
     return true;
 }
 
+/**
+ * @brief Send an all-MIT command through the common guarded send path.
+ *
+ * @details Fails if the modes selected before enable are not all MIT.
+ * @param[in] position Seven joint targets in rad; index 6 is the gripper linkage angle.
+ * @param[in] velocity Seven desired joint velocities in rad/s; ignored for POS_VEL slots.
+ * @param[in] kp Seven MIT position gains; ignored for POS_VEL slots.
+ * @param[in] kd Seven MIT velocity gains; ignored for POS_VEL slots.
+ * @param[in] torque Seven feed-forward joint torques in N m; ignored for POS_VEL slots.
+ * @return True when all checks and transmission succeed; false otherwise.
+ */
 bool RarsArm::sendMit(const MotorValues& position,
                       const MotorValues& velocity,
                       const MotorValues& kp,
@@ -179,6 +240,18 @@ bool RarsArm::sendMit(const MotorValues& position,
     return sendWithModes(position, velocity, kp, kd, torque, modes);
 }
 
+/**
+ * @brief Send commands using the control modes chosen before enable.
+ *
+ * @details POS_VEL slots use configured positive speed limits. MIT slots use all supplied command
+ *   arrays.
+ * @param[in] position Seven joint targets in rad; index 6 is the gripper linkage angle.
+ * @param[in] velocity Seven desired joint velocities in rad/s; ignored for POS_VEL slots.
+ * @param[in] kp Seven MIT position gains; ignored for POS_VEL slots.
+ * @param[in] kd Seven MIT velocity gains; ignored for POS_VEL slots.
+ * @param[in] torque Seven feed-forward joint torques in N m; ignored for POS_VEL slots.
+ * @return True when all checks and transmission succeed; false otherwise.
+ */
 bool RarsArm::sendConfigured(const MotorValues& position,
                              const MotorValues& velocity,
                              const MotorValues& kp,
@@ -193,6 +266,19 @@ bool RarsArm::sendConfigured(const MotorValues& position,
                          configuration_.control_modes);
 }
 
+/**
+ * @brief Guard, transform and send one cyclic seven-motor command.
+ *
+ * @details Serializes operations, checks feedback age and joint limits, converts joint targets to
+ *   motor coordinates and arms the feedback watchdog after the first successful send.
+ * @param[in] position Seven joint targets in rad; index 6 is the gripper linkage angle.
+ * @param[in] velocity Seven desired joint velocities in rad/s; ignored for POS_VEL slots.
+ * @param[in] kp Seven MIT position gains; ignored for POS_VEL slots.
+ * @param[in] kd Seven MIT velocity gains; ignored for POS_VEL slots.
+ * @param[in] torque Seven feed-forward joint torques in N m; ignored for POS_VEL slots.
+ * @param[in] modes Modes that must match the configuration selected before enable.
+ * @return True only after validation and successful transmission.
+ */
 bool RarsArm::sendWithModes(const MotorValues& position,
                             const MotorValues& velocity,
                             const MotorValues& kp,
@@ -312,6 +398,11 @@ bool RarsArm::sendWithModes(const MotorValues& position,
     return true;
 }
 
+/**
+ * @brief Send configured-mode position targets using default gains and zero feed-forward.
+ * @param[in] position Seven joint-coordinate positions in rad.
+ * @return The guarded configured-command send result.
+ */
 bool RarsArm::sendPositionTargets(const MotorValues& position)
 {
     const MotorValues zeros{};
@@ -322,6 +413,13 @@ bool RarsArm::sendPositionTargets(const MotorValues& position)
                           zeros);
 }
 
+/**
+ * @brief Replace selected modes only while motors are locally disabled.
+ *
+ * @details Does not send commands. Subsequent transmission still validates the selected modes.
+ * @param[in] modes Control mode for each of the seven slots.
+ * @return True when replaced; false while enabled.
+ */
 bool RarsArm::setControlModes(const ArmMotorControl::ControlModes& modes)
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -335,18 +433,33 @@ bool RarsArm::setControlModes(const ArmMotorControl::ControlModes& modes)
     return true;
 }
 
+/**
+ * @brief Copy the currently selected motor control modes.
+ * @return Seven configured modes under the operation lock.
+ */
 ArmMotorControl::ControlModes RarsArm::controlModes() const
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
     return configuration_.control_modes;
 }
 
+/**
+ * @brief Consume the latest unread feedback in raw motor coordinates.
+ * @param[out] state Output state; unchanged when no new payload is available.
+ * @return True for a newly consumed payload; check per-motor validity and status separately.
+ */
 bool RarsArm::tryReadState(ArmLowState& state)
 {
     FeedbackFrame frame;
     return readState(state, frame);
 }
 
+/**
+ * @brief Serialize a connected-state check and coherent feedback decode.
+ * @param[out] state Output raw motor-coordinate states.
+ * @param[in] frame Original sequence and steady-clock receipt time for the same payload.
+ * @return True when a new payload is consumed; false when disconnected or no unread payload exists.
+ */
 bool RarsArm::readState(ArmLowState& state, FeedbackFrame& frame)
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -360,6 +473,11 @@ bool RarsArm::readState(ArmLowState& state, FeedbackFrame& frame)
     return motor_control_.readFeedback(serial_, state, frame);
 }
 
+/**
+ * @brief Consume feedback and convert motor values to configured joint coordinates.
+ * @param[out] state Output joint state, assigned only when a new payload is available.
+ * @return True when a new payload is consumed; each joint still has its own validity/status flags.
+ */
 bool RarsArm::tryReadJointState(JointState& state)
 {
     JointFeedback feedback;
@@ -369,6 +487,15 @@ bool RarsArm::tryReadJointState(JointState& state)
     return true;
 }
 
+/**
+ * @brief Read joint values with the sequence and receipt time of one accepted frame.
+ *
+ * @details Positions are rad, velocities rad/s, torques N m and temperatures degrees C. Slot 6 is
+ *   the gripper; no getter-time timestamp is substituted.
+ * @param[out] feedback Output joint state and matching frame metadata; use only when the call
+ *   returns true.
+ * @return True when a new payload was consumed, not a claim that every motor is healthy.
+ */
 bool RarsArm::tryReadJointFeedback(JointFeedback& feedback)
 {
     ArmLowState raw_state;
@@ -394,6 +521,12 @@ bool RarsArm::tryReadJointFeedback(JointFeedback& feedback)
     return true;
 }
 
+/**
+ * @brief Collect local connection, watchdog and cached protocol diagnostics.
+ *
+ * @details Reading this snapshot does not consume a payload or refresh its original receipt time.
+ * @return Communication snapshot with feedback age in milliseconds.
+ */
 CommunicationStatus RarsArm::communicationStatus() const
 {
     std::lock_guard<std::mutex> lock(operation_mutex_);
@@ -425,17 +558,30 @@ CommunicationStatus RarsArm::communicationStatus() const
     return status;
 }
 
+/**
+ * @brief Access the configuration owned by this SDK instance.
+ * @return Const reference valid for the instance lifetime; coordinate access with mode changes.
+ */
 const ArmConfiguration& RarsArm::configuration() const noexcept
 {
     return configuration_;
 }
 
+/**
+ * @brief Copy the SDK diagnostic under the error lock.
+ * @return Diagnostic text; an empty string means no stored error.
+ */
 std::string RarsArm::lastError() const
 {
     std::lock_guard<std::mutex> lock(error_mutex_);
     return last_error_;
 }
 
+/**
+ * @brief Check all seven values for NaN and infinity.
+ * @param[in] values Seven physical command values to inspect.
+ * @return True only when every entry is finite.
+ */
 bool RarsArm::allFinite(const MotorValues& values) noexcept
 {
     for (const float value : values)
@@ -444,6 +590,11 @@ bool RarsArm::allFinite(const MotorValues& values) noexcept
     return true;
 }
 
+/**
+ * @brief Validate communication, modes, gains and motor mechanical limits.
+ * @param[in] configuration Complete configuration to validate before opening hardware.
+ * @throws std::invalid_argument for an unsupported or inconsistent configuration.
+ */
 void RarsArm::validateConfiguration(const ArmConfiguration& configuration)
 {
     if (configuration.port_name.empty())
@@ -520,6 +671,11 @@ void RarsArm::validateConfiguration(const ArmConfiguration& configuration)
     }
 }
 
+/**
+ * @brief Extract motor models in configured wire order.
+ * @param[in] configuration Configuration holding the seven motor slots.
+ * @return Model array with six arm joints followed by the gripper.
+ */
 std::array<ArmMotorType, kArmMotorCount> RarsArm::motorTypes(
   const ArmConfiguration& configuration) noexcept
 {
@@ -529,6 +685,16 @@ std::array<ArmMotorType, kArmMotorCount> RarsArm::motorTypes(
     return result;
 }
 
+/**
+ * @brief Check joint targets against configured limits plus the existing representation allowance.
+ *
+ * @details Uses the existing 0.008 rad allowance; this method does not change mechanical
+ *   calibration.
+ * @param[in] position Seven joint-coordinate positions in rad.
+ * @param[out] invalid_index First rejected zero-based index; only meaningful when the return value
+ *   is false.
+ * @return True when all positions lie within the checked ranges.
+ */
 bool RarsArm::positionsWithinLimits(const MotorValues& position,
                                     std::size_t& invalid_index) const noexcept
 {
@@ -552,6 +718,13 @@ bool RarsArm::positionsWithinLimits(const MotorValues& position,
     return true;
 }
 
+/**
+ * @brief Evaluate feedback age against the normal timeout or initial grace period.
+ * @param[in] statistics Transport counters and original last-valid-frame timestamp.
+ * @param[in] now Current steady-clock time.
+ * @return False if the watchdog is disabled; otherwise true when the applicable feedback deadline
+ *   is exceeded.
+ */
 bool RarsArm::watchdogTripped(const SerialStatistics& statistics,
                               std::chrono::steady_clock::time_point now) const noexcept
 {
@@ -564,18 +737,30 @@ bool RarsArm::watchdogTripped(const SerialStatistics& statistics,
     return now - watchdog_armed_at_ > configuration_.initial_feedback_grace;
 }
 
+/**
+ * @brief Replace the SDK diagnostic under the error lock.
+ * @param[in] message Diagnostic text, moved into storage.
+ */
 void RarsArm::setLastError(std::string message)
 {
     std::lock_guard<std::mutex> lock(error_mutex_);
     last_error_ = std::move(message);
 }
 
+/**
+ * @brief Attach the current transport diagnostic to an operation context.
+ * @param[in] context Human-readable operation context.
+ */
 void RarsArm::copySerialError(const std::string& context)
 {
     const std::string detail = serial_.lastError();
     setLastError(detail.empty() ? context : context + ": " + detail);
 }
 
+/**
+ * @brief Attach the current codec diagnostic to an operation context.
+ * @param[in] context Human-readable operation context.
+ */
 void RarsArm::copyMotorError(const std::string& context)
 {
     const std::string detail = motor_control_.lastError();
