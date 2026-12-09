@@ -1,3 +1,5 @@
+## @file CMakeLists.txt
+# @brief Define build, install and optional regression targets for rars_arm_sdk.
 cmake_minimum_required(VERSION 3.16)
 
 project(rars_arm_sdk VERSION 0.1.0 LANGUAGES CXX)

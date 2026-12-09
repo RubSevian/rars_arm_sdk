@@ -1,3 +1,7 @@
+/**
+ * @file bindings.cpp
+ * @brief Bindings component implementation and executable support.
+ */
 #include <rars_arm.hpp>
 
 #include <pybind11/pybind11.h>
@@ -7,6 +11,9 @@
 
 namespace py = pybind11;
 
+/**
+ * @brief Register the Python SDK bindings; hardware actions remain explicit method calls.
+ */
 PYBIND11_MODULE(rars_arm_py, module)
 {
     using namespace rars_arm;

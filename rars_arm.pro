@@ -1,3 +1,5 @@
+## @file rars_arm.pro
+# @brief Build the Qt arm SDK test application with its serial transport dependency.
 QT += widgets
 CONFIG += c++17
 

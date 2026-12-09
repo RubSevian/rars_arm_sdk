@@ -1,3 +1,7 @@
+/**
+ * @file feedback_snapshot_test.cpp
+ * @brief Feedback snapshot test assertion fixtures and regression contracts.
+ */
 // Virtual serial feedback only. The arm is connected to this test's PTY.
 #include "rars_arm.hpp"
 #include <cassert>
@@ -18,6 +22,13 @@ static_assert(std::is_member_function_pointer_v<decltype(&rars_arm::RarsArm::try
 static_assert(std::is_member_function_pointer_v<decltype(&rars_arm::ArmMotorControl::read)>);
 static_assert(std::is_member_function_pointer_v<decltype(&ArmSerialPort::getReceivedPayload)>);
 
+/**
+ * @brief Build a valid serial-feedback fixture frame containing the requested sequence marker and
+ *   CRC.
+ * @param[in] sequence Producer sequence used to distinguish newly accepted evidence from repeated
+ *   snapshots.
+ * @return Current `frame` value.
+ */
 ArmSerialPort::Frame packet(unsigned sequence) {
     ArmSerialPort::Frame frame{};
     frame.front() = ArmSerialPort::FrameHead;
@@ -38,11 +49,23 @@ ArmSerialPort::Frame packet(unsigned sequence) {
     return frame;
 }
 
+/**
+ * @brief Write a complete CRC-protected feedback fixture frame to the test descriptor.
+ * @param[in] fd Fd value in the representation given by `int fd`.
+ * @param[in] sequence Producer sequence used to distinguish newly accepted evidence from repeated
+ *   snapshots.
+ */
 void send_packet(int fd, unsigned sequence) {
     auto frame = packet(sequence);
     assert(write(fd, frame.data(), frame.size()) == ssize_t(frame.size()));
 }
 
+/**
+ * @brief Wait for frame.
+ * @param arm Arm exposing `communicationStatus`.
+ * @param[in] sequence Producer sequence used to distinguish newly accepted evidence from repeated
+ *   snapshots.
+ */
 void wait_for_frame(rars_arm::RarsArm& arm, uint64_t sequence) {
     const auto deadline = Clock::now() + 2s;
     while (arm.communicationStatus().valid_frames != sequence && Clock::now() < deadline)
@@ -50,6 +73,10 @@ void wait_for_frame(rars_arm::RarsArm& arm, uint64_t sequence) {
     assert(arm.communicationStatus().valid_frames == sequence);
 }
 
+/**
+ * @brief Run the assertions and fixtures for feedback snapshot contracts.
+ * @return Process exit status: zero for normal completion, otherwise the implemented failure code.
+ */
 int main() {
     int master = -1, slave = -1;
     char path[128]{};

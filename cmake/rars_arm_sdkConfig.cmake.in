@@ -1,3 +1,5 @@
+## @file rars_arm_sdkConfig.cmake.in
+# @brief Resolve the installed SDK target and its thread dependency for CMake consumers.
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)

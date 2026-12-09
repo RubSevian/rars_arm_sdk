@@ -120,6 +120,9 @@ private:
     /**
      * @brief Motor-model encoding endpoints; these are wire ranges, not joint mechanical limits.
      */
+    /**
+     * @brief Motor protocol limits state and value representation used by this component.
+     */
     struct MotorProtocolLimits
     {
         float position_min;

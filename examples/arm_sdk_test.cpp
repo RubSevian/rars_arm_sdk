@@ -1,3 +1,7 @@
+/**
+ * @file arm_sdk_test.cpp
+ * @brief Arm sdk test component implementation and executable support.
+ */
 #include <rars_arm.hpp>
 
 #include <QApplication>
@@ -24,6 +28,13 @@ constexpr int kSliderMaximum = 10000;
 
 constexpr int kFeedbackPeriodMs = 30; // около 33 Гц
 
+/**
+ * @brief Map the signed GUI slider range to the configured positive or negative joint-position
+ *   limit.
+ * @param[in] value Value value in the representation given by `int value`.
+ * @param[in] motor Motor exposing `joint_position_max`, `joint_position_min`.
+ * @return The `float` result computed from the accepted input values.
+ */
 float sliderToPosition(int value, const rars_arm::MotorConfiguration& motor)
 {
     if (value >= 0)
@@ -33,6 +44,29 @@ float sliderToPosition(int value, const rars_arm::MotorConfiguration& motor)
            / static_cast<float>(kSliderMaximum);
 }
 
+/**
+ * @brief Add motor row.
+ * @param grid Grid exposing `addWidget`.
+ * @param[in] row Row value in the representation given by `int                    row`.
+ * @param[in] name Name value in the representation given by `const QString& name`.
+ * @param[in,out] slider Slider exposing `setRange`, `setValue`, `setTickPosition`,
+ *   `setTickInterval`.
+ * @param[in,out] mode_combo Mode combo exposing `addItem`.
+ * @param[in,out] velocity_limit_label Velocity limit label value in the representation given by
+ *   `QLabel*& velocity_limit_label`.
+ * @param[in,out] target_label Target label value in the representation given by `QLabel*&
+ *   target_label`.
+ * @param[in,out] current_label Current label value in the representation given by `QLabel*&
+ *   current_label`.
+ * @param[in,out] error_label Error label value in the representation given by `QLabel*&
+ *   error_label`.
+ * @param[in,out] torque_label Torque label value in the representation given by `QLabel*&
+ *   torque_label`.
+ * @param[in,out] mos_temperature_label Mos temperature label value in the representation given by
+ *   `QLabel*&               mos_temperature_label`.
+ * @param[in,out] rotor_temperature_label Rotor temperature label value in the representation given
+ *   by `QLabel*&           rotor_temperature_label`.
+ */
 void addMotorRow(QGridLayout*	grid,
                  int			row,
                  const QString& name,
@@ -86,6 +120,13 @@ void addMotorRow(QGridLayout*	grid,
 
 } // namespace
 
+/**
+ * @brief Run the assertions and fixtures for arm sdk contracts.
+ * @param[in] argc Number of command-line arguments, including the executable name.
+ * @param argv Command-line argument vector; mode and configuration choices are parsed by this
+ *   executable.
+ * @return Process exit status: zero for normal completion, otherwise the implemented failure code.
+ */
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
