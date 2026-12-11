@@ -94,5 +94,6 @@ SDK не отвечает за:
 - lifecycle `ros2_control`;
 - параметры конкретного запуска робота.
 
-ROS-адаптер находится в
-`reBotArmController_ROS2/src/rars_arm_hardware`.
+В комплексе Go2 + RARS01 C++-интеграция находится в
+`../workhop_rl/src/unitree_ros2_to_real/include/rars_bridge.hpp`,
+Python-адаптер — в `../rars01_graspnet/drivers/robot/grasp_driver.py`.
