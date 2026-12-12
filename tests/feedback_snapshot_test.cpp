@@ -140,6 +140,28 @@ int main() {
     assert(arm.tryReadJointFeedback(feedback));
     assert(feedback.frame.sequence == 1 && feedback.frame.received_at > previous.received_at);
     assert(feedback.joints.mos_temperature[6] == 1.F);
+    // The host and the SDK must agree on the start of each new control stream.
+    assert(!arm.controlStreamStartedAt());
+    for (unsigned session = 0; session < 2; ++session) {
+        assert(arm.enable() && !arm.controlStreamStartedAt());
+        send_packet(master, 1);
+        wait_for_frame(arm, 1);
+        assert(arm.tryReadJointFeedback(feedback));
+        const auto before = Clock::now();
+        assert(arm.sendPositionTargets({}));
+        const auto start = arm.controlStreamStartedAt();
+        assert(start && *start >= before && *start <= Clock::now());
+        assert(feedback.frame.received_at < *start);
+        std::this_thread::sleep_for(cfg.feedback_timeout + 40ms);
+        assert(!arm.communicationStatus().watchdog_tripped);
+        assert(arm.sendPositionTargets({}) && arm.controlStreamStartedAt() == start);
+        send_packet(master, 2);
+        wait_for_frame(arm, 2);
+        assert(arm.tryReadJointFeedback(feedback) && feedback.frame.received_at >= *start);
+        std::this_thread::sleep_for(cfg.feedback_timeout + 40ms);
+        assert(arm.communicationStatus().watchdog_tripped && !arm.sendPositionTargets({}));
+        assert(arm.disable() && !arm.controlStreamStartedAt());
+    }
     arm.disconnect();
     close(master);
     close(slave);

@@ -378,6 +378,9 @@ bool RarsArm::sendWithModes(const MotorValues& position,
         motor.tau() = motor_configuration.direction * torque[i];
     }
 
+    // Sample before writing so a fast reply during the write is in this stream.
+    // Publish the boundary only if the first transmission succeeds.
+    const auto stream_start = watchdog_armed_ ? watchdog_armed_at_ : std::chrono::steady_clock::now();
     if (!motor_control_.write(serial_, command))
     {
         const std::string protocol_error = motor_control_.lastError();
@@ -391,7 +394,7 @@ bool RarsArm::sendWithModes(const MotorValues& position,
     if (!watchdog_armed_)
     {
         watchdog_armed_ = true;
-        watchdog_armed_at_ = now;
+        watchdog_armed_at_ = stream_start;
     }
 
     setLastError("");
@@ -519,6 +522,14 @@ bool RarsArm::tryReadJointFeedback(JointFeedback& feedback)
     }
 
     return true;
+}
+
+std::optional<std::chrono::steady_clock::time_point> RarsArm::controlStreamStartedAt() const
+{
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    if (!watchdog_armed_)
+        return std::nullopt;
+    return watchdog_armed_at_;
 }
 
 /**
@@ -731,7 +742,11 @@ bool RarsArm::watchdogTripped(const SerialStatistics& statistics,
     if (!configuration_.feedback_watchdog_enabled)
         return false;
 
-    if (statistics.feedback_received)
+    // Replies received during enable are diagnostic evidence only. A later
+    // cyclic send cannot restart grace or extend the age of an accepted frame.
+    const bool received_in_stream = statistics.feedback_received
+                                    && statistics.last_valid_frame >= watchdog_armed_at_;
+    if (received_in_stream)
         return now - statistics.last_valid_frame > configuration_.feedback_timeout;
 
     return now - watchdog_armed_at_ > configuration_.initial_feedback_grace;

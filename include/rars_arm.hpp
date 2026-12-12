@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace rars_arm
@@ -292,6 +293,10 @@ public:
      * @return Communication snapshot with feedback age in milliseconds.
      */
     [[nodiscard]] CommunicationStatus communicationStatus() const;
+
+    /// Host timestamp of the first accepted cyclic send, empty outside a stream.
+    /// Compare FeedbackFrame::received_at against this same watchdog boundary.
+    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> controlStreamStartedAt() const;
 
     /**
      * @brief Access the configuration owned by this SDK instance.
